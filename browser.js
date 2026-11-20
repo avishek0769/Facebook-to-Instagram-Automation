@@ -6,7 +6,7 @@ const browser = await chromium.launch({
 });
 
 const context = await browser.newContext();
-const page = await context.newPage();
+export const page = await context.newPage();
 
 await page.goto("https://fastvideosave.net");
 
@@ -30,7 +30,7 @@ const result = await page.evaluate(async (encryptedUrl) => {
 
 console.log(result);
 
-const caption = await getFacebookCaption(
+export const caption = await getFacebookCaption(
     page,
     "https://www.facebook.com/reel/3621669381299802"
 );

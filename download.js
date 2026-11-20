@@ -24,7 +24,7 @@ if (!response.body || !contentType?.includes("video")) {
 
 await pipeline(
     Readable.fromWeb(response.body),
-    fs.createWriteStream("./facebook-video.mp4")
+    fs.createWriteStream("./videos/facebook-video.mp4")
 );
 
 console.log("Video downloaded successfully!");
