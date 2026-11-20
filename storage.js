@@ -1,5 +1,9 @@
 import "dotenv/config";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import {
+    S3Client,
+    DeleteObjectCommand,
+    PutObjectCommand,
+} from "@aws-sdk/client-s3";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -26,5 +30,15 @@ export async function uploadVideo(filePath) {
 
     console.log("Uploaded video:", videoUrl);
 
-    return videoUrl;
+    return { url: videoUrl, key };
+}
+
+export async function deleteUploadedVideo(key) {
+    if (!key) return;
+    await s3.send(
+        new DeleteObjectCommand({
+            Bucket: process.env.AWS_S3_BUCKET,
+            Key: key,
+        }),
+    );
 }

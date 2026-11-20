@@ -1,40 +1,69 @@
-import { chromium } from "playwright";
+import { chromium, request } from "playwright";
 import { getFacebookCaption } from "./facebookMetadata.js";
 
-const browser = await chromium.launch({
-    headless: false
-});
+const API_URL = "https://api.getrequest.dev/allinone";
 
-const context = await browser.newContext();
-export const page = await context.newPage();
-
-await page.goto("https://fastvideosave.net");
-
-const result = await page.evaluate(async (encryptedUrl) => {
-    const response = await fetch(
-        "https://api.getrequest.dev/allinone",
-        {
-            method: "GET",
-            headers: {
-                url: encryptedUrl
-            }
-        }
-    );
-
-    if (!response.ok) {
-        throw new Error(`API failed: ${response.status}`);
+function findValue(value, keys) {
+    if (!value || typeof value !== "object") return undefined;
+    for (const key of keys) {
+        if (typeof value[key] === "string" && value[key]) return value[key];
     }
+    for (const child of Object.values(value)) {
+        const found = findValue(child, keys);
+        if (found) return found;
+    }
+}
 
-    return response.json();
-}, "db0416072e37f4ec5b9e1ac3c9317be7fcf46ff75fcd0a4373859ae053bf336f969226c39f97978fec0876045c7f0c99");
+export async function fetchFacebookMedia(encryptedUrl, facebookUrl) {
+    const apiContext = await request.newContext({ timeout: 60_000 });
+    try {
+        // Use Playwright's API client instead of page.evaluate(fetch). The page
+        // request was subject to CORS and surfaced only as an opaque TypeError.
+        const apiResponse = await apiContext.get(API_URL, {
+            headers: { url: encryptedUrl },
+            timeout: 60_000,
+        });
+        if (!apiResponse.ok()) {
+            const details = (await apiResponse.text()).slice(0, 500);
+            throw new Error(
+                `Downloader API failed with HTTP ${apiResponse.status()}${details ? `: ${details}` : ""}`,
+            );
+        }
+        let response;
+        try {
+            response = await apiResponse.json();
+        } catch {
+            throw new Error("Downloader API returned an invalid JSON response");
+        }
 
-console.log(result);
+        const videoUrl = findValue(response, [
+            "video_url",
+            "videoUrl",
+            "download_url",
+            "downloadUrl",
+            "video",
+            "url",
+        ]);
+        const thumbnailUrl = findValue(response, [
+            "thumbnail",
+            "thumbnail_url",
+            "thumbnailUrl",
+            "thumb",
+        ]);
+        if (!videoUrl)
+            throw new Error(
+                "Downloader API response did not include a video URL",
+            );
 
-export const caption = await getFacebookCaption(
-    page,
-    "https://www.facebook.com/reel/3621669381299802"
-);
-
-console.log("Caption:", caption);
-
-await browser.close();
+        const browser = await chromium.launch({ headless: true });
+        try {
+            const page = await browser.newPage();
+            const caption = await getFacebookCaption(page, facebookUrl);
+            return { videoUrl, thumbnailUrl: thumbnailUrl ?? null, caption };
+        } finally {
+            await browser.close();
+        }
+    } finally {
+        await apiContext.dispose();
+    }
+}

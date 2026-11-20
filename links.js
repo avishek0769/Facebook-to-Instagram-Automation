@@ -358,5 +358,34 @@ export const links = [
     "https://www.facebook.com/reel/1224869112048367/?s=fb_shorts_profile&stack_idx=0",
     "https://www.facebook.com/reel/1219853005899605/?s=fb_shorts_profile&stack_idx=0",
     "https://www.facebook.com/reel/1172240887165956/?s=fb_shorts_profile&stack_idx=0",
-    "https://www.facebook.com/reel/963321005548680/?s=fb_shorts_profile&stack_idx=0"
-]
+    "https://www.facebook.com/reel/963321005548680/?s=fb_shorts_profile&stack_idx=0",
+];
+
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const sourcePath = fileURLToPath(import.meta.url);
+export async function removeLink(facebookUrl) {
+    const index = links.indexOf(facebookUrl);
+    if (index < 0) return false;
+    const remaining = links.filter((url) => url !== facebookUrl);
+    const currentSource = await fs.readFile(sourcePath, "utf8");
+    const arrayPattern = /export const links = (\[[\s\S]*?\]);?/;
+    const nextSource = currentSource.replace(
+        arrayPattern,
+        `export const links = ${JSON.stringify(remaining, null, 4)};`,
+    );
+    const temporaryPath = path.join(
+        path.dirname(sourcePath),
+        `.links-${process.pid}.tmp`,
+    );
+    try {
+        await fs.writeFile(temporaryPath, nextSource);
+        await fs.rename(temporaryPath, sourcePath);
+    } catch (error) {
+        await fs.rm(temporaryPath, { force: true }).catch(() => {});
+        throw error;
+    }
+    links.splice(index, 1);
+    return true;
+}
