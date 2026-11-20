@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { getFacebookCaption } from "./facebookMetadata.js";
 
 const browser = await chromium.launch({
     headless: false
@@ -28,5 +29,12 @@ const result = await page.evaluate(async (encryptedUrl) => {
 }, "db0416072e37f4ec5b9e1ac3c9317be7fcf46ff75fcd0a4373859ae053bf336f969226c39f97978fec0876045c7f0c99");
 
 console.log(result);
+
+const caption = await getFacebookCaption(
+    page,
+    "https://www.facebook.com/reel/3621669381299802"
+);
+
+console.log("Caption:", caption);
 
 await browser.close();
