@@ -60,10 +60,10 @@ function windowAt(now) {
     };
 }
 
-async function scheduledAttemptExists(window) {
+async function windowAlreadyHandled(window) {
     return Boolean(await PublishingJob.exists({
-        trigger: "scheduled",
-        scheduledFor: { $gte: window.start, $lt: window.end },
+        status: { $in: ["published", "failed"] },
+        completedAt: { $gte: window.start, $lt: window.end },
     }));
 }
 
@@ -75,7 +75,7 @@ function scheduleAttempt(window, now = new Date()) {
     setTimeout(async () => {
         if (Date.now() >= window.end.getTime()) return;
         try {
-            if (await scheduledAttemptExists(window)) {
+            if (await windowAlreadyHandled(window)) {
                 handledWindows.add(window.key);
                 return;
             }
@@ -97,8 +97,7 @@ async function checkPublishWindow(now = new Date(), immediate = false) {
     if (!window || handledWindows.has(window.key)) return;
 
     // A job record is the durable marker if this process restarts during a window.
-    const alreadyAttempted = await scheduledAttemptExists(window);
-    if (alreadyAttempted) {
+    if (await windowAlreadyHandled(window)) {
         handledWindows.add(window.key);
         return;
     }

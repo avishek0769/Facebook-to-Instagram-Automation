@@ -1433,7 +1433,7 @@ export const links = [
     },
     {
         "link": "https://www.facebook.com/reel/1172240887165956/?s=fb_shorts_profile&stack_idx=0",
-        "uploaded": "pending"
+        "uploaded": "done"
     },
     {
         "link": "https://www.facebook.com/reel/963321005548680/?s=fb_shorts_profile&stack_idx=0",
