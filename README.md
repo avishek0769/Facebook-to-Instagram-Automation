@@ -15,9 +15,9 @@ The server binds to localhost by default. Keep it on a trusted machine; the dash
 
 The server checks every 10 minutes for the 08:00–09:00 and 18:00–19:00 windows in `Asia/Kolkata`. When a check falls inside a window, it chooses one random delay up to that window's end, then starts one publishing attempt. It does not publish immediately on startup. A job record prevents a second scheduled attempt in the same window after a restart. If the process restarts during a publishing attempt, that attempt is marked failed for inspection and is never replayed automatically.
 
-`backend/queue/links.js` remains the queue and keeps every link. The last object with `uploaded: "pending"` is processed first. `backend/queue/linksUpdate.js` updates its status to `"done"` or `"failed"`; failed links are not retried automatically. Publishing attempts and results stay in MongoDB.
+MongoDB's `facebook_links` collection is the sole source of the ordered queue, shared by any local or production app instance using the same database. Runtime publishing reads the highest-order pending document, and `services/queue/linksUpdate.js` updates its status to `"done"` or `"failed"`. Failed links are not retried automatically.
 
-Both scheduled and manual publishing use `backend/publisher.js`. The dashboard refreshes from the local API every five seconds and can trigger the next URL. Videos are deleted from the project-root `videos/` directory and S3 after each attempt; publishing records remain in MongoDB.
+Both scheduled and manual publishing use `services/publisher.js`. The dashboard refreshes from the local API every five seconds and can trigger the next URL. Videos are deleted from the project-root `videos/` directory and S3 after each attempt; publishing records remain in MongoDB.
 
 ## Development
 
@@ -31,8 +31,7 @@ Vite proxies `/api` requests to the API on port 3000. For a separate production 
 ## Project layout
 
 - `server.js`: API server entry point
-- `backend/`: API services, publishing workflow, scheduler, and MongoDB models
-- `backend/queue/links.js`: Facebook link data and upload statuses
-- `backend/queue/linksUpdate.js`: atomic status updates for the links array
+- `services/`: publishing workflow, queue, scheduler, and MongoDB models
+- `services/queue/linksUpdate.js`: MongoDB queue reads and status updates
 - `dashboard/`: React, Tailwind, and Vite dashboard
 - `videos/`: temporary local downloads, removed after attempts and cleaned on startup

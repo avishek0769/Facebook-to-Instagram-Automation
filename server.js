@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import { connectDatabase } from "./services/db.js";
-import { links } from "./services/queue/links.js";
+import { countPendingLinks } from "./services/queue/linksUpdate.js";
 import { cleanUpStaleDownloads } from "./services/download.js";
 import { PublishingJob } from "./services/models/PublishingJob.js";
 import { publishNext } from "./services/publisher.js";
@@ -16,8 +16,9 @@ app.use(express.json({ limit: "8kb" }));
 
 app.get("/api/overview", async (_request, response, next) => {
     try {
-        const [publishedCount, failedCount, processingJob] =
+        const [remainingLinks, publishedCount, failedCount, processingJob] =
             await Promise.all([
+                countPendingLinks(),
                 PublishingJob.countDocuments({ status: "published" }),
                 PublishingJob.countDocuments({ status: "failed" }),
                 PublishingJob.findOne({ status: "processing" })
@@ -25,7 +26,7 @@ app.get("/api/overview", async (_request, response, next) => {
                     .lean(),
             ]);
         response.json({
-            remainingLinks: links.filter((item) => item.uploaded === "pending").length,
+            remainingLinks,
             totalPublished: publishedCount,
             totalFailed: failedCount,
             processingJob,
@@ -84,7 +85,7 @@ app.post("/api/publish", async (request, response, next) => {
             return response
                 .status(409)
                 .json({ error: "A publishing job is already running" });
-        if (!links.some((item) => item.uploaded === "pending"))
+        if (!(await countPendingLinks()))
             return response
                 .status(409)
                 .json({ error: "No Facebook links remain" });

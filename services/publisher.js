@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
-import { links } from "./queue/links.js";
-import { updateLinkStatus } from "./queue/linksUpdate.js";
+import { getLastPendingLink, updateLinkStatus } from "./queue/linksUpdate.js";
 import { encryptUrl } from "./encrypt.js";
 import { fetchFacebookMedia } from "./browser.js";
 import { downloadVideo } from "./download.js";
@@ -53,9 +52,7 @@ export async function publishNext({
         if (!lock) return { busy: true };
         locked = true;
 
-        const pendingLink = [...links].reverse().find(
-            (item) => item.uploaded === "pending",
-        );
+        const pendingLink = await getLastPendingLink();
         if (!pendingLink) return { empty: true };
         const facebookUrl = pendingLink.link;
 
