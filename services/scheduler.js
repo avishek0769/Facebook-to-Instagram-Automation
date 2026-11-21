@@ -92,7 +92,7 @@ function scheduleAttempt(window, now = new Date()) {
     }, delayMs);
 }
 
-async function checkPublishWindow(now = new Date()) {
+async function checkPublishWindow(now = new Date(), immediate = false) {
     const window = windowAt(now);
     if (!window || handledWindows.has(window.key)) return;
 
@@ -104,7 +104,11 @@ async function checkPublishWindow(now = new Date()) {
     }
 
     handledWindows.add(window.key);
-    scheduleAttempt(window, now);
+    if (immediate) {
+        await publishNext({ trigger: "scheduled", scheduledFor: now });
+    } else {
+        scheduleAttempt(window, now);
+    }
 }
 
 export async function recoverInterruptedWork() {
@@ -149,19 +153,24 @@ export async function recoverInterruptedWork() {
 }
 
 export async function startScheduler() {
-    await recoverInterruptedWork();
     if (poller) return poller;
-    poller = setInterval(() => {
+    await recoverInterruptedWork();
+    const check = async (immediate = false) => {
         if (checkingWindow) return;
         checkingWindow = true;
-        void checkPublishWindow()
-            .catch((error) => {
-                console.error("Publishing window check failed:", error);
-            })
-            .finally(() => {
-                checkingWindow = false;
-            });
-    }, CHECK_INTERVAL_MS);
+        try {
+            await checkPublishWindow(new Date(), immediate);
+        } catch (error) {
+            console.error("Publishing window check failed:", error);
+        } finally {
+            checkingWindow = false;
+        }
+    };
+
+    // The startup check publishes immediately inside a window. Later polling
+    // checks keep the randomized delay.
+    await check(true);
+    poller = setInterval(() => void check(), CHECK_INTERVAL_MS);
     console.log("Publishing window monitor started (10-minute checks, Asia/Kolkata)");
     return poller;
 }
