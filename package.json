@@ -6,11 +6,11 @@
     "main": "server.js",
     "type": "module",
     "scripts": {
-        "prestart": "vite build",
         "start": "node server.js",
-        "dev": "vite --host 127.0.0.1",
-        "dev:server": "node --watch server.js",
-        "build": "vite build"
+        "dev:api": "node --watch server.js",
+        "dev:dashboard": "vite --config dashboard/vite.config.js",
+        "build:dashboard": "vite build --config dashboard/vite.config.js",
+        "preview:dashboard": "vite preview --config dashboard/vite.config.js"
     },
     "keywords": [],
     "author": "",

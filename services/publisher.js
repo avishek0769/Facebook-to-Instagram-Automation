@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
-import { links, updateLinkStatus } from "./links.js";
+import { links } from "./queue/links.js";
+import { updateLinkStatus } from "./queue/linksUpdate.js";
 import { encryptUrl } from "./encrypt.js";
 import { fetchFacebookMedia } from "./browser.js";
 import { downloadVideo } from "./download.js";

@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const videosDirectory = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
+    path.dirname(path.dirname(fileURLToPath(import.meta.url))),
     "videos",
 );
 

@@ -1,19 +1,15 @@
 import "dotenv/config";
 import express from "express";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { connectDatabase } from "./db.js";
-import { links } from "./links.js";
-import { cleanUpStaleDownloads } from "./download.js";
-import { PublishingJob } from "./models/PublishingJob.js";
-import { publishNext } from "./publisher.js";
-import { startScheduler } from "./scheduler.js";
+import { connectDatabase } from "./services/db.js";
+import { links } from "./services/queue/links.js";
+import { cleanUpStaleDownloads } from "./services/download.js";
+import { PublishingJob } from "./services/models/PublishingJob.js";
+import { publishNext } from "./services/publisher.js";
+import { startScheduler } from "./services/scheduler.js";
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || "127.0.0.1";
-const currentDir = path.dirname(fileURLToPath(import.meta.url));
-const dashboardDir = path.join(currentDir, "dist");
 
 app.disable("x-powered-by");
 app.use(express.json({ limit: "8kb" }));
@@ -102,13 +98,6 @@ app.post("/api/publish", async (request, response, next) => {
     }
 });
 
-app.use(express.static(dashboardDir, { index: false, fallthrough: true }));
-app.use((request, response, next) => {
-    if (request.method !== "GET" || request.path.startsWith("/api/"))
-        return next();
-    response.sendFile(path.join(dashboardDir, "index.html"));
-});
-
 app.use((error, _request, response, _next) => {
     console.error("API request failed:", error);
     response.status(500).json({ error: "Internal server error" });
@@ -120,5 +109,5 @@ await cleanUpStaleDownloads().catch((error) => {
 });
 await startScheduler();
 app.listen(port, host, () => {
-    console.log(`Dashboard and API listening at http://${host}:${port}`);
+    console.log(`API server listening at http://${host}:${port}`);
 });

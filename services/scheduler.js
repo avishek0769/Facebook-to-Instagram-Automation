@@ -1,5 +1,5 @@
 import os from "node:os";
-import { updateLinkStatus } from "./links.js";
+import { updateLinkStatus } from "./queue/linksUpdate.js";
 import { PublishingJob } from "./models/PublishingJob.js";
 import { PublishingLock } from "./models/PublishingLock.js";
 import { publishNext } from "./publisher.js";
