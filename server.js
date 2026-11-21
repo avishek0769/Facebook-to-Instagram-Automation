@@ -4,8 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectDatabase } from "./db.js";
 import { links } from "./links.js";
+import { cleanUpStaleDownloads } from "./download.js";
 import { PublishingJob } from "./models/PublishingJob.js";
-import { ScheduledRun } from "./models/ScheduledRun.js";
 import { publishNext } from "./publisher.js";
 import { startScheduler } from "./scheduler.js";
 
@@ -20,28 +20,24 @@ app.use(express.json({ limit: "8kb" }));
 
 app.get("/api/overview", async (_request, response, next) => {
     try {
-        const [publishedCount, failedCount, processingJob, nextRuns] =
+        const [publishedCount, failedCount, processingJob] =
             await Promise.all([
                 PublishingJob.countDocuments({ status: "published" }),
                 PublishingJob.countDocuments({ status: "failed" }),
                 PublishingJob.findOne({ status: "processing" })
                     .sort({ startedAt: -1 })
                     .lean(),
-                ScheduledRun.find({ status: "pending" })
-                    .sort({ scheduledFor: 1 })
-                    .limit(6)
-                    .lean(),
             ]);
-        const upcoming = { morning: null, evening: null };
-        for (const run of nextRuns) {
-            if (!upcoming[run.window]) upcoming[run.window] = run;
-        }
         response.json({
-            remainingLinks: links.length,
+            remainingLinks: links.filter((item) => item.uploaded === "pending").length,
             totalPublished: publishedCount,
             totalFailed: failedCount,
             processingJob,
-            nextSchedules: upcoming,
+            windows: {
+                timezone: "Asia/Kolkata",
+                morning: "08:00–09:00",
+                evening: "18:00–19:00",
+            },
         });
     } catch (error) {
         next(error);
@@ -92,7 +88,7 @@ app.post("/api/publish", async (request, response, next) => {
             return response
                 .status(409)
                 .json({ error: "A publishing job is already running" });
-        if (!links.length)
+        if (!links.some((item) => item.uploaded === "pending"))
             return response
                 .status(409)
                 .json({ error: "No Facebook links remain" });
@@ -119,6 +115,9 @@ app.use((error, _request, response, _next) => {
 });
 
 await connectDatabase();
+await cleanUpStaleDownloads().catch((error) => {
+    console.error("Could not clean stale local downloads:", error);
+});
 await startScheduler();
 app.listen(port, host, () => {
     console.log(`Dashboard and API listening at http://${host}:${port}`);

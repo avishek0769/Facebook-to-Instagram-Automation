@@ -83,7 +83,7 @@ function App() {
         }
     }
 
-    const nextSlot = (name) => overview?.nextSchedules?.[name];
+    const windowTime = (name) => overview?.windows?.[name];
 
     return (
         <main className="shell">
@@ -149,10 +149,10 @@ function App() {
                 <div className="section-heading">
                     <div>
                         <p className="eyebrow">ON THE CALENDAR</p>
-                        <h2>Coming up</h2>
+                        <h2>Publishing windows</h2>
                     </div>
                     <span className="subtle">
-                        Times are chosen daily · GMT+5:30
+                        Checks every 10 minutes · Asia/Kolkata
                     </span>
                 </div>
                 <div className="schedule-grid">
@@ -166,14 +166,10 @@ function App() {
                                     {slot} edition
                                 </span>
                                 <strong>
-                                    {nextSlot(slot)
-                                        ? dateTime(nextSlot(slot).scheduledFor)
-                                        : "No time scheduled"}
+                                    {windowTime(slot) || "Window unavailable"}
                                 </strong>
                                 <small>
-                                    {slot === "morning"
-                                        ? "Between 9:00 and 10:00"
-                                        : "Between 6:00 and 7:00"}
+                                    One randomized publish per day
                                 </small>
                             </div>
                             <span className="schedule-arrow">↗</span>

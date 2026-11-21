@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
-import { links, removeLink } from "./links.js";
+import { links, updateLinkStatus } from "./links.js";
 import { encryptUrl } from "./encrypt.js";
 import { fetchFacebookMedia } from "./browser.js";
 import { downloadVideo } from "./download.js";
@@ -52,8 +52,11 @@ export async function publishNext({
         if (!lock) return { busy: true };
         locked = true;
 
-        const facebookUrl = links.at(-1);
-        if (!facebookUrl) return { empty: true };
+        const pendingLink = [...links].reverse().find(
+            (item) => item.uploaded === "pending",
+        );
+        if (!pendingLink) return { empty: true };
+        const facebookUrl = pendingLink.link;
 
         const attempt =
             (await PublishingJob.countDocuments({ facebookUrl })) + 1;
@@ -89,18 +92,13 @@ export async function publishNext({
         if (!result?.mediaId)
             throw new Error("Instagram publish finished without a media ID");
 
-        // Persist the confirmation before mutating the source queue so a failed
-        // queue write still leaves the Instagram media ID visible for inspection.
-        await updateStage(job, "removing_published_link", {
-            instagramMediaId: result.mediaId,
-        });
-        await removeLink(facebookUrl);
         await updateStage(job, "published", {
             status: "published",
             instagramMediaId: result.mediaId,
             completedAt: new Date(),
             errorMessage: null,
         });
+        await updateLinkStatus(facebookUrl, "done");
         return { jobId: job._id, mediaId: result.mediaId, published: true };
     } catch (error) {
         publishingError = error;
@@ -120,10 +118,10 @@ export async function publishNext({
                 console.error("Could not save failed job:", saveError),
             );
             try {
-                await removeLink(job.facebookUrl);
+                await updateLinkStatus(job.facebookUrl, "failed");
             } catch (queueError) {
                 console.error(
-                    "Could not remove attempted Facebook link:",
+                    "Could not save failed Facebook link status:",
                     queueError,
                 );
             }
@@ -139,7 +137,11 @@ export async function publishNext({
         }
         if (filePath) {
             try {
-                await fs.rm(filePath, { force: true });
+                await fs.rm(filePath, {
+                    force: true,
+                    maxRetries: 3,
+                    retryDelay: 100,
+                });
             } catch (cleanupError) {
                 console.error("Local video cleanup failed:", cleanupError);
             }

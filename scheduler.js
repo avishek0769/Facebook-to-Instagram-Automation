@@ -1,166 +1,167 @@
-import cron from "node-cron";
 import os from "node:os";
-import { ScheduledRun } from "./models/ScheduledRun.js";
+import { updateLinkStatus } from "./links.js";
 import { PublishingJob } from "./models/PublishingJob.js";
 import { PublishingLock } from "./models/PublishingLock.js";
 import { publishNext } from "./publisher.js";
 
 const TIMEZONE = "Asia/Kolkata";
-const formatter = new Intl.DateTimeFormat("en-CA", {
+const CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const INDIA_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+const dateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: TIMEZONE,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
 });
+const handledWindows = new Set();
+let poller;
+let checkingWindow = false;
 
-function localDateKey(date = new Date()) {
-    return formatter.format(date);
-}
-
-function dateForIndia(dateKey, hour, minute) {
-    const [year, month, day] = dateKey.split("-").map(Number);
-    return new Date(
-        Date.UTC(year, month - 1, day, hour, minute) - (5 * 60 + 30) * 60_000,
+function indiaParts(date) {
+    const values = Object.fromEntries(
+        dateTimeFormatter.formatToParts(date)
+            .filter((part) => part.type !== "literal")
+            .map(({ type, value }) => [type, Number(value)]),
     );
+    return {
+        ...values,
+        dateKey: `${values.year}-${String(values.month).padStart(2, "0")}-${String(values.day).padStart(2, "0")}`,
+    };
 }
 
-function dayOffset(dateKey, offset) {
+function indiaLocalTimeToDate(dateKey, hour) {
     const [year, month, day] = dateKey.split("-").map(Number);
-    return new Date(Date.UTC(year, month - 1, day + offset))
-        .toISOString()
-        .slice(0, 10);
+    return new Date(Date.UTC(year, month - 1, day, hour) - INDIA_OFFSET_MS);
 }
 
-export async function persistUpcomingRuns() {
-    const today = localDateKey();
-    for (let offset = 0; offset < 3; offset++) {
-        const dateKey = dayOffset(today, offset);
-        for (const window of ["morning", "evening"]) {
-            const baseHour = window === "morning" ? 9 : 18;
-            const minute = Math.floor(Math.random() * 60);
-            const run = {
-                slotKey: `${dateKey}:${window}`,
-                window,
-                scheduledFor: dateForIndia(dateKey, baseHour, minute),
-            };
-            await ScheduledRun.updateOne(
-                { slotKey: run.slotKey },
-                { $setOnInsert: run },
-                { upsert: true },
-            );
-        }
+function windowAt(now) {
+    const parts = indiaParts(now);
+    const minutes = parts.hour * 60 + parts.minute;
+    let windowName;
+    let endHour;
+    if (minutes >= 8 * 60 && minutes < 9 * 60) {
+        windowName = "morning";
+        endHour = 9;
+    } else if (minutes >= 18 * 60 && minutes < 19 * 60) {
+        windowName = "evening";
+        endHour = 19;
+    } else {
+        return null;
     }
+    const startHour = windowName === "morning" ? 8 : 18;
+    return {
+        key: `${parts.dateKey}:${windowName}`,
+        name: windowName,
+        start: indiaLocalTimeToDate(parts.dateKey, startHour),
+        end: indiaLocalTimeToDate(parts.dateKey, endHour),
+    };
+}
+
+async function scheduledAttemptExists(window) {
+    return Boolean(await PublishingJob.exists({
+        trigger: "scheduled",
+        scheduledFor: { $gte: window.start, $lt: window.end },
+    }));
+}
+
+function scheduleAttempt(window, now = new Date()) {
+    const remainingMs = window.end.getTime() - now.getTime();
+    if (remainingMs <= 0) return;
+    const delayMs = Math.floor(Math.random() * remainingMs);
+    const scheduledFor = new Date(now.getTime() + delayMs);
+    setTimeout(async () => {
+        if (Date.now() >= window.end.getTime()) return;
+        try {
+            if (await scheduledAttemptExists(window)) {
+                handledWindows.add(window.key);
+                return;
+            }
+            const result = await publishNext({
+                trigger: "scheduled",
+                scheduledFor,
+            });
+            if (result.busy && Date.now() < window.end.getTime()) {
+                scheduleAttempt(window, new Date());
+            }
+        } catch (error) {
+            console.error(`${window.name} publish attempt failed:`, error);
+        }
+    }, delayMs);
+}
+
+async function checkPublishWindow(now = new Date()) {
+    const window = windowAt(now);
+    if (!window || handledWindows.has(window.key)) return;
+
+    // A job record is the durable marker if this process restarts during a window.
+    const alreadyAttempted = await scheduledAttemptExists(window);
+    if (alreadyAttempted) {
+        handledWindows.add(window.key);
+        return;
+    }
+
+    handledWindows.add(window.key);
+    scheduleAttempt(window, now);
 }
 
 export async function recoverInterruptedWork() {
     const lock = await PublishingLock.findById("publishing").lean();
     if (lock?.locked) {
         let ownerIsAlive = false;
-        if (
-            lock.ownerHost === os.hostname() &&
-            Number.isInteger(lock.ownerPid)
-        ) {
+        if (lock.ownerHost === os.hostname() && Number.isInteger(lock.ownerPid)) {
             try {
                 process.kill(lock.ownerPid, 0);
                 ownerIsAlive = true;
             } catch (error) {
                 ownerIsAlive = error.code === "EPERM";
             }
-        } else if (
-            Date.now() - new Date(lock.lockedAt || 0).getTime() <
-            2 * 60 * 60 * 1000
-        ) {
-            throw new Error(
-                "Another publisher owns the MongoDB lock. Refusing to start a second scheduler.",
-            );
+        } else if (Date.now() - new Date(lock.lockedAt || 0).getTime() < 2 * 60 * 60 * 1000) {
+            throw new Error("Another publisher owns the MongoDB lock. Refusing to start a second publisher.");
         }
-        if (ownerIsAlive)
-            throw new Error(
-                "Another publisher process is still running; refusing to start a second scheduler.",
-            );
+        if (ownerIsAlive) {
+            throw new Error("Another publisher process is still running; refusing to start a second publisher.");
+        }
     }
+
     const unfinished = await PublishingJob.find({ status: "processing" });
     for (const job of unfinished) {
         job.status = "failed";
         job.completedAt = new Date();
-        job.errorMessage =
-            "Application restarted while this job was processing. Inspect before any manual retry.";
+        job.errorMessage = "Application restarted while this job was processing. Inspect before any manual retry.";
         await job.save();
+        await updateLinkStatus(job.facebookUrl, "failed").catch((error) => {
+            console.error("Could not mark interrupted link as failed:", error);
+        });
     }
-    await ScheduledRun.updateMany(
-        { status: "claimed" },
-        { $set: { status: "completed", finishedAt: new Date() } },
-    );
+
     await PublishingLock.updateOne(
         { _id: "publishing" },
-        {
-            $setOnInsert: {
-                locked: false,
-                lockedAt: null,
-                ownerPid: null,
-                ownerHost: null,
-            },
-        },
+        { $setOnInsert: { locked: false, lockedAt: null, ownerPid: null, ownerHost: null } },
         { upsert: true },
     );
     await PublishingLock.updateOne(
         { _id: "publishing" },
-        {
-            $set: {
-                locked: false,
-                lockedAt: null,
-                ownerPid: null,
-                ownerHost: null,
-            },
-        },
+        { $set: { locked: false, lockedAt: null, ownerPid: null, ownerHost: null } },
     );
-}
-
-async function processDueRun() {
-    const now = new Date();
-    const run = await ScheduledRun.findOneAndUpdate(
-        { status: "pending", scheduledFor: { $lte: now } },
-        { $set: { status: "claimed", claimedAt: now } },
-        { sort: { scheduledFor: 1 }, returnDocument: "after" },
-    );
-    if (!run) return;
-
-    const result = await publishNext({
-        trigger: "scheduled",
-        scheduledFor: run.scheduledFor,
-    });
-    if (result.busy) {
-        run.status = "pending";
-        await run.save();
-        return;
-    }
-    run.finishedAt = new Date();
-    if (result.empty) run.status = "skipped";
-    else {
-        run.status = "completed";
-        run.jobId = result.jobId ?? null;
-    }
-    await run.save();
 }
 
 export async function startScheduler() {
-    await persistUpcomingRuns();
     await recoverInterruptedWork();
-    let tickRunning = false;
-    cron.schedule(
-        "*/15 * * * * *",
-        async () => {
-            if (tickRunning) return;
-            tickRunning = true;
-            try {
-                await persistUpcomingRuns();
-                await processDueRun();
-            } catch (error) {
-                console.error("Scheduler tick failed:", error);
-            } finally {
-                tickRunning = false;
-            }
-        },
-        { timezone: TIMEZONE },
-    );
+    if (poller) return poller;
+    poller = setInterval(() => {
+        if (checkingWindow) return;
+        checkingWindow = true;
+        void checkPublishWindow()
+            .catch((error) => {
+                console.error("Publishing window check failed:", error);
+            })
+            .finally(() => {
+                checkingWindow = false;
+            });
+    }, CHECK_INTERVAL_MS);
+    console.log("Publishing window monitor started (10-minute checks, Asia/Kolkata)");
+    return poller;
 }

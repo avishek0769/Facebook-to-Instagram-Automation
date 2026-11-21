@@ -13,9 +13,9 @@ The server binds to localhost by default. Keep it on a trusted machine; the dash
 
 ## Scheduling and queue behavior
 
-The scheduler persists one random morning time between 9:00–10:00 and one evening time between 18:00–19:00 in `Asia/Kolkata`. It checks due runs every 15 seconds. Slot times are stored in MongoDB, so restarts do not resample an existing day. A missed slot is processed once after startup. If the process restarts during a publishing attempt, that attempt is marked failed for inspection and is never replayed automatically.
+The server checks every 10 minutes for the 08:00–09:00 and 18:00–19:00 windows in `Asia/Kolkata`. When a check falls inside a window, it chooses one random delay up to that window's end, then starts one publishing attempt. It does not publish immediately on startup. A job record prevents a second scheduled attempt in the same window after a restart. If the process restarts during a publishing attempt, that attempt is marked failed for inspection and is never replayed automatically.
 
-`links.js` remains the pending queue. The last URL in the array is processed first and is removed after any completed publishing attempt, whether it succeeds or fails. Failed attempts stay in MongoDB for inspection; to retry one, add its Facebook URL back to `links.js` first.
+`links.js` remains the queue and keeps every link. The last object with `uploaded: "pending"` is processed first. After an attempt, its status becomes `"done"` or `"failed"`; failed links are not retried automatically. Publishing attempts and results stay in MongoDB.
 
 Both scheduled and manual publishing use `publisher.js`. The dashboard refreshes from the local API every five seconds and can trigger the next URL. Videos are deleted from the local `videos/` directory and S3 after each attempt; publishing records remain in MongoDB.
 

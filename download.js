@@ -39,7 +39,41 @@ export async function downloadVideo(videoUrl, directory = videosDirectory) {
         );
         return filePath;
     } catch (error) {
-        await fs.rm(filePath, { force: true }).catch(() => {});
+        await fs.rm(filePath, {
+            force: true,
+            maxRetries: 3,
+            retryDelay: 100,
+        }).catch(() => {});
         throw error;
     }
+}
+
+export async function cleanUpStaleDownloads() {
+    let entries;
+    try {
+        entries = await fs.readdir(videosDirectory, { withFileTypes: true });
+    } catch (error) {
+        if (error.code === "ENOENT") return;
+        throw error;
+    }
+    const staleVideos = entries.filter(
+        (entry) =>
+            entry.isFile() &&
+            entry.name.startsWith("facebook-") &&
+            entry.name.endsWith(".mp4"),
+    );
+    await Promise.all(
+        staleVideos.map(async (entry) => {
+            const filePath = path.join(videosDirectory, entry.name);
+            try {
+                await fs.rm(filePath, {
+                    force: true,
+                    maxRetries: 3,
+                    retryDelay: 100,
+                });
+            } catch (error) {
+                console.error(`Could not remove stale download ${filePath}:`, error);
+            }
+        }),
+    );
 }

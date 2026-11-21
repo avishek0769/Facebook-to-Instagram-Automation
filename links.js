@@ -1446,16 +1446,25 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const sourcePath = fileURLToPath(import.meta.url);
+const allowedStatuses = new Set(["pending", "done", "failed"]);
 
-export async function removeLink(facebookUrl) {
-    const index = links.indexOf(facebookUrl);
-    if (index < 0) return false;
-    const remaining = links.filter((url) => url !== facebookUrl);
+export async function updateLinkStatus(facebookUrl, uploaded) {
+    if (!allowedStatuses.has(uploaded)) {
+        throw new Error(`Invalid link status: ${uploaded}`);
+    }
+    const target = links.find((item) => item.link === facebookUrl);
+    if (!target) return false;
+    const updatedLinks = links.map((item) =>
+        item.link === facebookUrl ? { ...item, uploaded } : item,
+    );
     const currentSource = await fs.readFile(sourcePath, "utf8");
     const arrayPattern = /export const links = (\[[\s\S]*?\]);?/;
+    if (!arrayPattern.test(currentSource)) {
+        throw new Error("Could not locate the links array in links.js");
+    }
     const nextSource = currentSource.replace(
         arrayPattern,
-        `export const links = ${JSON.stringify(remaining, null, 4)};`,
+        `export const links = ${JSON.stringify(updatedLinks, null, 4)};`,
     );
     const temporaryPath = path.join(
         path.dirname(sourcePath),
@@ -1468,6 +1477,6 @@ export async function removeLink(facebookUrl) {
         await fs.rm(temporaryPath, { force: true }).catch(() => {});
         throw error;
     }
-    links.splice(index, 1);
+    target.uploaded = uploaded;
     return true;
 }
