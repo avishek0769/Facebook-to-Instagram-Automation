@@ -4,10 +4,11 @@ import { getLastPendingLink, updateLinkStatus } from "./queue/linksUpdate.js";
 import { encryptUrl } from "./encrypt.js";
 import { fetchFacebookMedia } from "./browser.js";
 import { downloadVideo } from "./download.js";
-import { deleteUploadedVideo, uploadVideo } from "./storage.js";
+import { createVideoObjectKey, deleteUploadedVideo, uploadVideoWithKey } from "./storage.js";
 import { publishReel } from "./instagram.js";
 import { PublishingJob } from "./models/PublishingJob.js";
 import { PublishingLock } from "./models/PublishingLock.js";
+import { QueueLink } from "./models/QueueLink.js";
 
 let inProcess = false;
 
@@ -65,6 +66,7 @@ function errorText(error) {
 export async function publishNext({
     trigger = "manual",
     scheduledFor = null,
+    facebookUrl: requestedFacebookUrl = null,
 } = {}) {
     if (inProcess) return { busy: true };
     inProcess = true;
@@ -72,6 +74,7 @@ export async function publishNext({
     let job;
     let filePath;
     let s3Asset;
+    let s3ObjectKey;
     let publishingError;
 
     try {
@@ -90,7 +93,9 @@ export async function publishNext({
         if (!lock) return { busy: true };
         locked = true;
 
-        const pendingLink = await getLastPendingLink();
+        const pendingLink = requestedFacebookUrl
+            ? await QueueLink.findOne({ link: requestedFacebookUrl, uploaded: "pending" }).lean()
+            : await getLastPendingLink();
         if (!pendingLink) return { empty: true };
         const facebookUrl = pendingLink.link;
 
@@ -115,7 +120,9 @@ export async function publishNext({
         const { media } = downloaded;
         filePath = downloaded.filePath;
         await updateStage(job, "uploading_to_s3");
-        s3Asset = await uploadVideo(filePath);
+        s3ObjectKey = createVideoObjectKey();
+        await updateStage(job, "uploading_to_s3", { s3ObjectKey });
+        s3Asset = await uploadVideoWithKey(filePath, s3ObjectKey);
         await updateStage(job, "publishing_to_instagram", {
             s3Url: s3Asset.url,
         });
@@ -138,12 +145,14 @@ export async function publishNext({
         publishingError = error;
         console.error("Publishing attempt failed:", error);
         if (job) {
+            const failedStage = job.currentStage;
             await PublishingJob.updateOne(
                 { _id: job._id },
                 {
                     $set: {
                         status: "failed",
-                        currentStage: job.currentStage,
+                        currentStage: "failed",
+                        failedStage,
                         errorMessage: errorText(error),
                         completedAt: new Date(),
                     },
@@ -162,9 +171,9 @@ export async function publishNext({
         }
         return { jobId: job?._id, failed: true, error: errorText(error) };
     } finally {
-        if (s3Asset?.key) {
+        if (s3ObjectKey || s3Asset?.key) {
             try {
-                await deleteUploadedVideo(s3Asset.key);
+                await deleteUploadedVideo(s3ObjectKey || s3Asset.key);
             } catch (cleanupError) {
                 console.error("S3 cleanup failed:", cleanupError);
             }

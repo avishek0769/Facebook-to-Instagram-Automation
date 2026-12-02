@@ -13,9 +13,15 @@ const s3 = new S3Client({
 });
 
 export async function uploadVideo(filePath) {
-    const file = await fs.readFile(filePath);
+    return uploadVideoWithKey(filePath, createVideoObjectKey());
+}
 
-    const key = `instagram-reels/${crypto.randomUUID()}.mp4`;
+export function createVideoObjectKey() {
+    return `instagram-reels/${crypto.randomUUID()}.mp4`;
+}
+
+export async function uploadVideoWithKey(filePath, key) {
+    const file = await fs.readFile(filePath);
 
     await s3.send(
         new PutObjectCommand({

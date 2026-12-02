@@ -4,6 +4,7 @@ import { connectDatabase } from "./services/db.js";
 import { countPendingLinks } from "./services/queue/linksUpdate.js";
 import { cleanUpStaleDownloads } from "./services/download.js";
 import { PublishingJob } from "./services/models/PublishingJob.js";
+import { QueueLink } from "./services/models/QueueLink.js";
 import { publishNext } from "./services/publisher.js";
 import { startScheduler } from "./services/scheduler.js";
 
@@ -94,6 +95,56 @@ app.post("/api/publish", async (request, response, next) => {
             accepted: true,
             message: "Publishing the next queued Facebook video",
         });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.post("/api/jobs/:id/retry", async (request, response, next) => {
+    try {
+        if (!/^[a-f\d]{24}$/i.test(request.params.id)) {
+            return response.status(400).json({ error: "Invalid job ID" });
+        }
+        if (request.body && Object.keys(request.body).length) {
+            return response.status(400).json({ error: "This endpoint does not accept a request body" });
+        }
+        const failedJob = await PublishingJob.findById(request.params.id).lean();
+        if (!failedJob) return response.status(404).json({ error: "Job not found" });
+        if (failedJob.status !== "failed") {
+            return response.status(409).json({ error: "Only failed jobs can be retried" });
+        }
+        const activeJob = await PublishingJob.findOne({ status: "processing" })
+            .select("_id facebookUrl currentStage")
+            .lean();
+        if (activeJob) {
+            return response.status(409).json({
+                error: "A publishing job is already running",
+                activeJob: {
+                    id: activeJob._id,
+                    facebookUrl: activeJob.facebookUrl,
+                    currentStage: activeJob.currentStage,
+                },
+            });
+        }
+
+        const pendingLink = await QueueLink.findOneAndUpdate(
+            { link: failedJob.facebookUrl, uploaded: { $in: ["failed", "pending"] } },
+            { $set: { uploaded: "pending" } },
+            { returnDocument: "after", runValidators: true },
+        );
+        if (!pendingLink) {
+            const queueLink = await QueueLink.findOne({ link: failedJob.facebookUrl })
+                .select("uploaded order")
+                .lean();
+            return response.status(409).json({
+                error: queueLink
+                    ? `This link has queue status "${queueLink.uploaded}" and cannot be retried`
+                    : "This Facebook link is missing from the queue",
+            });
+        }
+
+        void publishNext({ trigger: "manual", facebookUrl: failedJob.facebookUrl });
+        response.status(202).json({ accepted: true, message: "Retry started", facebookUrl: failedJob.facebookUrl });
     } catch (error) {
         next(error);
     }

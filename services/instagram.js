@@ -1,4 +1,8 @@
 const GRAPH_URL = "https://graph.facebook.com/v27.0";
+const MAX_STATUS_REQUEST_ATTEMPTS = 4;
+
+const wait = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 // Reusable Graph API request helper
 async function graphRequest(endpoint, method = "GET", params = {}) {
@@ -24,14 +28,34 @@ async function graphRequest(endpoint, method = "GET", params = {}) {
         });
     }
 
-    const response = await fetch(url, options);
-    const data = await response.json();
+    const retryable = method === "GET";
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            const response = await fetch(url, options);
+            const body = await response.text();
+            let data;
+            try {
+                data = body ? JSON.parse(body) : {};
+            } catch {
+                throw new Error(`Instagram API returned invalid JSON (HTTP ${response.status})`);
+            }
 
-    if (!response.ok) {
-        throw new Error(`Instagram API error: ${JSON.stringify(data)}`);
+            if (!response.ok) {
+                const error = new Error(`Instagram API error: ${JSON.stringify(data)}`);
+                error.retryable = response.status === 429 || response.status >= 500;
+                throw error;
+            }
+            return data;
+        } catch (error) {
+            const canRetry = retryable && attempt < MAX_STATUS_REQUEST_ATTEMPTS &&
+                (error.retryable || error.name === "TypeError");
+            if (!canRetry) throw error;
+
+            const delayMs = 2000 * (2 ** (attempt - 1));
+            console.warn(`Instagram status request failed (attempt ${attempt}/${MAX_STATUS_REQUEST_ATTEMPTS}); retrying in ${delayMs / 1000}s: ${error.message}`);
+            await wait(delayMs);
+        }
     }
-
-    return data;
 }
 
 // Wait until Instagram finishes processing the video
@@ -55,7 +79,7 @@ async function waitForProcessing(containerId) {
             );
         }
 
-        await new Promise((resolve) => setTimeout(resolve, 10000));
+        await wait(10000);
     }
 
     throw new Error("Video processing timed out");

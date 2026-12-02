@@ -8,6 +8,7 @@ const publishingJobSchema = new mongoose.Schema(
         thumbnailUrl: { type: String, default: null },
         originalVideoUrl: { type: String, default: null },
         s3Url: { type: String, default: null },
+        s3ObjectKey: { type: String, default: null },
         instagramMediaId: { type: String, default: null },
         status: {
             type: String,
@@ -16,6 +17,7 @@ const publishingJobSchema = new mongoose.Schema(
             index: true,
         },
         currentStage: { type: String, default: "queued" },
+        failedStage: { type: String, default: null },
         trigger: {
             type: String,
             enum: ["scheduled", "manual"],

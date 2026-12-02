@@ -38,12 +38,18 @@ function Status({ value }) {
     );
 }
 
+function stageLabel(job) {
+    const stage = (job.failedStage || job.currentStage || "unknown").replaceAll("_", " ");
+    return job.status === "failed" ? `failed · ${stage}` : stage;
+}
+
 function App() {
     const [overview, setOverview] = useState(null);
     const [jobs, setJobs] = useState([]);
     const [selected, setSelected] = useState(null);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
+    const [retryingJobId, setRetryingJobId] = useState(null);
     const [notice, setNotice] = useState("");
 
     async function refresh(silent = false) {
@@ -91,6 +97,25 @@ function App() {
             setNotice(error.message);
         } finally {
             setBusy(false);
+        }
+    }
+
+    async function retryFailedJob(job) {
+        setRetryingJobId(job._id);
+        setNotice("");
+        try {
+            const response = await fetch(`/api/jobs/${job._id}/retry`, {
+                method: "POST",
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || "Could not retry this publish");
+            setNotice("Retry started. Progress will appear in publishing history.");
+            setSelected(null);
+            await refresh(true);
+        } catch (error) {
+            setNotice(error.message);
+        } finally {
+            setRetryingJobId(null);
         }
     }
 
@@ -386,10 +411,7 @@ function App() {
                                         </td>
                                         <td className="max-w-56 px-4 py-3.5 text-sm text-neutral-300">
                                             <span className="block max-w-36 truncate capitalize">
-                                                {job.currentStage?.replaceAll(
-                                                    "_",
-                                                    " ",
-                                                )}
+                                                {stageLabel(job)}
                                             </span>
                                         </td>
                                         <td className="max-w-56 px-4 py-3.5 font-mono text-xs text-neutral-400">
@@ -461,10 +483,7 @@ function App() {
                             <div className="flex items-center gap-3 py-5 text-sm capitalize text-neutral-300">
                                 <Status value={selected.status} />
                                 <span className="font-mono text-xs text-neutral-400">
-                                    {selected.currentStage?.replaceAll(
-                                        "_",
-                                        " ",
-                                    )}
+                                    {stageLabel(selected)}
                                 </span>
                             </div>
 
@@ -516,6 +535,15 @@ function App() {
                                         {selected.errorMessage}
                                     </p>
                                 </div>
+                            )}
+                            {selected.status === "failed" && (
+                                <button
+                                    className="mt-6 w-full border border-white bg-white px-4 py-3 font-mono text-sm font-semibold uppercase tracking-wider text-black transition hover:bg-black hover:text-white disabled:cursor-wait disabled:border-neutral-800 disabled:bg-neutral-900 disabled:text-neutral-500"
+                                    onClick={() => retryFailedJob(selected)}
+                                    disabled={retryingJobId === selected._id}
+                                >
+                                    {retryingJobId === selected._id ? "Starting retry…" : "↻ Retry publish"}
+                                </button>
                             )}
                         </article>
                     </div>

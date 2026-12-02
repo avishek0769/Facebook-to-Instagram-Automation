@@ -3,6 +3,7 @@ import { updateLinkStatus } from "./queue/linksUpdate.js";
 import { PublishingJob } from "./models/PublishingJob.js";
 import { PublishingLock } from "./models/PublishingLock.js";
 import { publishNext } from "./publisher.js";
+import { deleteUploadedVideo } from "./storage.js";
 
 const TIMEZONE = "Asia/Kolkata";
 const CHECK_INTERVAL_MS = 10 * 60 * 1000;
@@ -131,6 +132,13 @@ export async function recoverInterruptedWork() {
 
     const unfinished = await PublishingJob.find({ status: "processing" });
     for (const job of unfinished) {
+        if (job.s3ObjectKey) {
+            try {
+                await deleteUploadedVideo(job.s3ObjectKey);
+            } catch (error) {
+                console.error(`Could not clean S3 object for interrupted job ${job._id}:`, error);
+            }
+        }
         job.status = "failed";
         job.completedAt = new Date();
         job.errorMessage = "Application restarted while this job was processing. Inspect before any manual retry.";
