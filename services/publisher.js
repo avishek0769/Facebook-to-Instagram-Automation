@@ -19,6 +19,44 @@ async function updateStage(job, currentStage, updates = {}) {
     );
 }
 
+const MAX_DOWNLOADER_ATTEMPTS = 3;
+const DOWNLOAD_RETRY_MIN_MS = 5 * 60 * 1000;
+const DOWNLOAD_RETRY_MAX_MS = 10 * 60 * 1000;
+
+function wait(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchAndDownloadWithRetries(encryptedUrl, facebookUrl, job) {
+    for (let attempt = 1; attempt <= MAX_DOWNLOADER_ATTEMPTS; attempt += 1) {
+        try {
+            await updateStage(job, `fetching_video_attempt_${attempt}`);
+            const media = await fetchFacebookMedia(encryptedUrl, facebookUrl);
+            await updateStage(job, `downloading_video_attempt_${attempt}`, {
+                caption: media.caption ?? "",
+                thumbnailUrl: media.thumbnailUrl,
+                originalVideoUrl: media.videoUrl,
+            });
+            const filePath = await downloadVideo(media.videoUrl);
+            return { media, filePath };
+        } catch (error) {
+            if (attempt === MAX_DOWNLOADER_ATTEMPTS) throw error;
+
+            const delayMs = DOWNLOAD_RETRY_MIN_MS + Math.floor(
+                Math.random() * (DOWNLOAD_RETRY_MAX_MS - DOWNLOAD_RETRY_MIN_MS + 1),
+            );
+            const retryAt = new Date(Date.now() + delayMs);
+            const message = error instanceof Error ? error.message : String(error);
+            await updateStage(job, `waiting_to_retry_download_${attempt + 1}`, {
+                errorMessage: `Downloader attempt ${attempt}/${MAX_DOWNLOADER_ATTEMPTS} failed: ${message}. Retrying at ${retryAt.toISOString()}.`,
+            });
+            console.warn(`Downloader attempt ${attempt} failed; retrying in ${Math.round(delayMs / 60000)} minutes.`, error);
+            await wait(delayMs);
+        }
+    }
+    throw new Error("Video download failed after all retry attempts");
+}
+
 function errorText(error) {
     const message = error instanceof Error ? error.message : String(error);
     return message.slice(0, 4000);
@@ -69,15 +107,13 @@ export async function publishNext({
         });
 
         const encryptedUrl = encryptUrl(facebookUrl);
-        await updateStage(job, "fetching_facebook_media");
-        const media = await fetchFacebookMedia(encryptedUrl, facebookUrl);
-        await updateStage(job, "downloading_video", {
-            caption: media.caption ?? "",
-            thumbnailUrl: media.thumbnailUrl,
-            originalVideoUrl: media.videoUrl,
-        });
-
-        filePath = await downloadVideo(media.videoUrl);
+        const downloaded = await fetchAndDownloadWithRetries(
+            encryptedUrl,
+            facebookUrl,
+            job,
+        );
+        const { media } = downloaded;
+        filePath = downloaded.filePath;
         await updateStage(job, "uploading_to_s3");
         s3Asset = await uploadVideo(filePath);
         await updateStage(job, "publishing_to_instagram", {
