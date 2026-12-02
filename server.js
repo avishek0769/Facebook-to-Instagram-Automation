@@ -48,10 +48,25 @@ app.get("/api/jobs", async (request, response, next) => {
             Math.max(Number.parseInt(request.query.limit, 10) || 50, 1),
             100,
         );
-        const jobs = await PublishingJob.find()
-            .sort({ createdAt: -1 })
-            .limit(limit)
-            .lean();
+        const jobs = await PublishingJob.aggregate([
+            { $sort: { createdAt: -1 } },
+            {
+                $group: {
+                    _id: "$facebookUrl",
+                    latest: { $first: "$$ROOT" },
+                    attemptCount: { $sum: 1 },
+                },
+            },
+            {
+                $replaceRoot: {
+                    newRoot: {
+                        $mergeObjects: ["$latest", { attemptCount: "$attemptCount" }],
+                    },
+                },
+            },
+            { $sort: { createdAt: -1 } },
+            { $limit: limit },
+        ]);
         response.json({ jobs });
     } catch (error) {
         next(error);
@@ -64,7 +79,10 @@ app.get("/api/jobs/:id", async (request, response, next) => {
             return response.status(400).json({ error: "Invalid job ID" });
         const job = await PublishingJob.findById(request.params.id).lean();
         if (!job) return response.status(404).json({ error: "Job not found" });
-        response.json({ job });
+        const attempts = await PublishingJob.find({ facebookUrl: job.facebookUrl })
+            .sort({ attempt: -1, createdAt: -1 })
+            .lean();
+        response.json({ job: attempts[0] || job, attempts });
     } catch (error) {
         next(error);
     }

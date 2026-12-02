@@ -47,6 +47,7 @@ function App() {
     const [overview, setOverview] = useState(null);
     const [jobs, setJobs] = useState([]);
     const [selected, setSelected] = useState(null);
+    const [detailsLoading, setDetailsLoading] = useState(false);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [retryingJobId, setRetryingJobId] = useState(null);
@@ -65,11 +66,11 @@ function App() {
             const history = await jobsResponse.json();
             setOverview(summary);
             setJobs(history.jobs || []);
-            setSelected((old) =>
-                old
-                    ? history.jobs.find((job) => job._id === old._id) || old
-                    : null,
-            );
+            setSelected((old) => {
+                if (!old) return null;
+                const latest = history.jobs.find((job) => job.facebookUrl === old.facebookUrl);
+                return latest ? { ...old, ...latest, attempts: old.attempts } : old;
+            });
         } catch (error) {
             setNotice(error.message);
         } finally {
@@ -116,6 +117,21 @@ function App() {
             setNotice(error.message);
         } finally {
             setRetryingJobId(null);
+        }
+    }
+
+    async function openJob(job) {
+        setSelected(job);
+        setDetailsLoading(true);
+        try {
+            const response = await fetch(`/api/jobs/${job._id}`);
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || "Could not load attempt history");
+            setSelected({ ...data.job, attempts: data.attempts || [] });
+        } catch (error) {
+            setNotice(error.message);
+        } finally {
+            setDetailsLoading(false);
         }
     }
 
@@ -390,7 +406,7 @@ function App() {
                                 {jobs.map((job) => (
                                     <tr
                                         key={job._id}
-                                        onClick={() => setSelected(job)}
+                                        onClick={() => void openJob(job)}
                                         className="cursor-pointer transition-colors hover:bg-neutral-900/80"
                                     >
                                         <td className="max-w-56 px-4 py-3.5 text-sm">
@@ -398,7 +414,7 @@ function App() {
                                                 {job.facebookUrl}
                                             </span>
                                             <small className="font-mono text-xs text-neutral-500">
-                                                Attempt #{job.attempt}
+                                                {job.attemptCount || 1} {(job.attemptCount || 1) === 1 ? "attempt" : "attempts"} · latest
                                             </small>
                                         </td>
                                         <td className="max-w-56 px-4 py-3.5 text-sm text-neutral-400">
@@ -465,7 +481,7 @@ function App() {
                             <div className="flex items-start justify-between border-b border-neutral-800 pb-5">
                                 <div>
                                     <p className="mb-1.5 font-mono text-xs uppercase tracking-[0.2em] text-neutral-400">
-                                        ATTEMPT #{selected.attempt}
+                                        {selected.attemptCount || selected.attempts?.length || 1} ATTEMPTS
                                     </p>
                                     <h2 className="text-2xl font-semibold tracking-tight text-white">
                                         Job details
@@ -480,6 +496,9 @@ function App() {
                                 </button>
                             </div>
 
+                            {detailsLoading && (
+                                <p className="py-4 font-mono text-xs uppercase tracking-wider text-neutral-500">Loading attempt history…</p>
+                            )}
                             <div className="flex items-center gap-3 py-5 text-sm capitalize text-neutral-300">
                                 <Status value={selected.status} />
                                 <span className="font-mono text-xs text-neutral-400">
@@ -545,6 +564,28 @@ function App() {
                                     {retryingJobId === selected._id ? "Starting retry…" : "↻ Retry publish"}
                                 </button>
                             )}
+
+                            <div className="mt-8 space-y-4">
+                                <h3 className="font-mono text-xs uppercase tracking-[0.2em] text-neutral-400">Attempt history</h3>
+                                {(selected.attempts || [selected]).map((attempt) => (
+                                    <section key={attempt._id} className="border border-neutral-800 bg-neutral-950 p-4">
+                                        <div className="mb-4 flex items-center justify-between gap-3 border-b border-neutral-800 pb-3">
+                                            <span className="font-mono text-xs uppercase tracking-wider text-neutral-400">Attempt #{attempt.attempt}</span>
+                                            <Status value={attempt.status} />
+                                        </div>
+                                        <div className="space-y-2 text-sm text-neutral-300">
+                                            <p><span className="text-neutral-500">Stage:</span> {stageLabel(attempt)}</p>
+                                            <p><span className="text-neutral-500">Caption:</span> {attempt.caption || "No caption found"}</p>
+                                            <p><span className="text-neutral-500">Original video:</span> {attempt.originalVideoUrl ? <a className="break-all text-white underline" href={attempt.originalVideoUrl} target="_blank" rel="noreferrer">Open video</a> : "—"}</p>
+                                            <p><span className="text-neutral-500">Scheduled:</span> {dateTime(attempt.scheduledFor)}</p>
+                                            <p><span className="text-neutral-500">Started:</span> {dateTime(attempt.startedAt)}</p>
+                                            <p><span className="text-neutral-500">Completed:</span> {dateTime(attempt.completedAt)}</p>
+                                            <p><span className="text-neutral-500">Instagram ID:</span> {attempt.instagramMediaId || "—"}</p>
+                                            {attempt.errorMessage && <p className="break-words border-t border-neutral-800 pt-3 font-mono text-xs text-neutral-400"><span className="text-white">Error:</span> {attempt.errorMessage}</p>}
+                                        </div>
+                                    </section>
+                                ))}
+                            </div>
                         </article>
                     </div>
                 )}
